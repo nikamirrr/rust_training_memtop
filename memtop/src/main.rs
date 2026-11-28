@@ -1,26 +1,52 @@
 use memtop::*;
+use std::collections::BinaryHeap;
 use std::env;
 use std::path::Path;
 
+#[derive(PartialEq)]
+enum ExpectParam {
+    GeneralParam,
+    ProcDir,
+    TopN,
+}
+
 fn main() {
     let mut is_dry_run = false;
-    let mut expect_proc_dir = false;
+    let mut expect_param = ExpectParam::GeneralParam;
+    let mut top_n = 5_u32;
     let mut proc_dir = String::from("/proc/");
 
     for argument in env::args().skip(1) {
-        if expect_proc_dir {
-            expect_proc_dir = false;
-            proc_dir = argument;
-        } else if argument == "--dry-run" {
-            is_dry_run = true;
-        } else if argument == "--proc-root" {
-            expect_proc_dir = true;
-        } else {
-            std::process::exit(2);
+        match expect_param {
+            ExpectParam::ProcDir => {
+                proc_dir = argument;
+                expect_param = ExpectParam::GeneralParam;
+            }
+            ExpectParam::TopN => {
+                if let Ok(n_value) = argument.parse::<u32>()
+                    && (1..=50).contains(&n_value)
+                {
+                    top_n = n_value;
+                } else {
+                    std::process::exit(2);
+                }
+                expect_param = ExpectParam::GeneralParam;
+            }
+            ExpectParam::GeneralParam => {
+                if argument == "--dry-run" {
+                    is_dry_run = true;
+                } else if argument == "--proc-root" {
+                    expect_param = ExpectParam::ProcDir;
+                } else if argument == "--top-n" {
+                    expect_param = ExpectParam::TopN
+                } else {
+                    std::process::exit(2);
+                }
+            }
         }
     }
 
-    if !is_dry_run || expect_proc_dir {
+    if !is_dry_run || expect_param != ExpectParam::GeneralParam {
         std::process::exit(2);
     }
     let mem_info_file = Path::new(&proc_dir).join(MEMINFO_FILE);
@@ -31,6 +57,26 @@ fn main() {
 
     if let Some(mem_info) = parse_meminfo(&contents) {
         println!("MEMTOP_SUMMARY|{}", mem_info);
+        if let Ok(processes) = scan_processes(Path::new(&proc_dir)) {
+            let mut heap = BinaryHeap::new();
+            for p in processes {
+                heap.push(p);
+                if heap.len() > top_n as usize {
+                    heap.pop();
+                }
+            }
+            let sorted_list: Vec<ProcMem> = heap.into_sorted_vec();
+            for (index, prc_mem) in sorted_list.into_iter().enumerate() {
+                println!(
+                    "MEMTOP_TABLE|{} {} mem_percent={:.2}",
+                    index + 1,
+                    prc_mem,
+                    prc_mem.rss_kb as f64 * 100_f64 / mem_info.total_kb as f64
+                );
+            }
+        } else {
+            std::process::exit(1);
+        }
     } else {
         std::process::exit(1);
     }
