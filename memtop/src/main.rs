@@ -2,6 +2,7 @@ use memtop::*;
 use std::collections::BinaryHeap;
 use std::env;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(PartialEq)]
 enum ExpectParam {
@@ -56,7 +57,6 @@ fn main() {
     };
 
     if let Some(mem_info) = parse_meminfo(&contents) {
-        println!("MEMTOP_SUMMARY|{}", mem_info);
         if let Ok(processes) = scan_processes(Path::new(&proc_dir)) {
             let mut heap = BinaryHeap::new();
             for p in processes {
@@ -66,14 +66,21 @@ fn main() {
                 }
             }
             let sorted_list: Vec<ProcMem> = heap.into_sorted_vec();
-            for (index, prc_mem) in sorted_list.into_iter().enumerate() {
-                println!(
-                    "MEMTOP_TABLE|{} {} mem_percent={:.2}",
-                    index + 1,
-                    prc_mem,
-                    prc_mem.rss_kb as f64 * 100_f64 / mem_info.total_kb as f64
-                );
-            }
+            let mut p = Publisher::<MemTable>::default();
+
+            if p.publish(
+                &mem_info,
+                &sorted_list,
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .expect("System time is before Unix epoch")
+                    .as_secs(),
+            )
+            .is_err()
+            {
+                std::process::exit(1);
+            };
+            println!("{}", p);
         } else {
             std::process::exit(1);
         }

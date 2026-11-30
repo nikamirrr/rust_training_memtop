@@ -1,5 +1,5 @@
 use std::cmp::{Ordering, Reverse};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -151,4 +151,134 @@ pub fn scan_processes(proc_root: &Path) -> Result<Vec<ProcMem>, String> {
         }
     }
     Ok(result)
+}
+
+pub trait KvTable {
+    fn set(&mut self, key: &str, fields: &[(String, String)]) -> Result<(), String>;
+    fn del(&mut self, key: &str) -> Result<(), String>;
+    fn keys(&self) -> Result<Vec<String>, String>;
+}
+
+#[derive(Default, Debug)]
+pub struct MemTable {
+    data: BTreeMap<String, Vec<(String, String)>>,
+}
+
+impl MemTable {
+    pub fn get(&self, key: &str) -> Option<&Vec<(String, String)>> {
+        self.data.get(key)
+    }
+}
+
+impl KvTable for MemTable {
+    fn set(&mut self, key: &str, fields: &[(String, String)]) -> Result<(), String> {
+        let key_data = self.data.entry(String::from(key)).or_default();
+
+        for (new_name, new_value) in fields {
+            let mut found = false;
+            for (old_name, old_value) in key_data.iter_mut() {
+                if new_name == old_name {
+                    *old_value = new_value.clone();
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                key_data.push((new_name.clone(), new_value.clone()));
+            }
+        }
+
+        Ok(())
+    }
+    fn del(&mut self, key: &str) -> Result<(), String> {
+        match self.data.remove(key) {
+            Some(_) => Ok(()),
+            None => Err(format!("{} does not exists", key)),
+        }
+    }
+    fn keys(&self) -> Result<Vec<String>, String> {
+        Ok(self.data.keys().cloned().collect())
+    }
+}
+
+#[derive(Default, Debug)]
+pub struct Publisher<T: KvTable> {
+    summary: T,
+    ranks: T,
+}
+
+impl<T: KvTable> Publisher<T> {
+    pub fn publish(
+        &mut self,
+        mem: &MemInfo,
+        top: &[ProcMem],
+        now_epoch: u64,
+    ) -> Result<(), String> {
+        self.summary.set(
+            "system",
+            &[
+                (String::from("total_kb"), mem.total_kb.to_string()),
+                (String::from("available_kb"), mem.available_kb.to_string()),
+                (
+                    String::from("used_percent"),
+                    format!("{:.2}", mem.used_percent()),
+                ),
+                (String::from("updated_at"), now_epoch.to_string()),
+            ],
+        )?;
+
+        for (index, prc_mem) in top.iter().enumerate() {
+            self.ranks.set(
+                format!("{:016}", index + 1).as_str(),
+                &[
+                    (String::from("pid"), prc_mem.pid.to_string()),
+                    (String::from("name"), prc_mem.name.clone()),
+                    (String::from("rss_kb"), prc_mem.rss_kb.to_string()),
+                    (
+                        String::from("mem_percent"),
+                        format!(
+                            "{:.2}",
+                            prc_mem.rss_kb as f64 * 100_f64 / mem.total_kb as f64
+                        ),
+                    ),
+                ],
+            )?;
+        }
+        let rank_keys = self.ranks.keys()?;
+        for k in rank_keys {
+            if let Ok(k_numeric) = k.parse::<u64>()
+                && k_numeric > top.len() as u64
+            {
+                self.ranks.del(k.as_str())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Publisher<MemTable> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "MEMTOP_SUMMARY|system")?;
+        for (k, v) in self
+            .summary
+            .get("system")
+            .expect("system key not found")
+            .iter()
+        {
+            if k != "updated_at" {
+                write!(f, " {}={}", k, v)?;
+            }
+        }
+        for rnk in self.ranks.keys().expect("keys not found").iter() {
+            if let Ok(rnk_numeric) = rnk.parse::<u64>() {
+                writeln!(f)?;
+                write!(f, "MEMTOP_TABLE|{}", rnk_numeric)?;
+
+                for (k, v) in self.ranks.get(rnk).expect("key not found") {
+                    write!(f, " {}={}", k, v)?;
+                }
+            }
+        }
+        writeln!(f)
+    }
 }
