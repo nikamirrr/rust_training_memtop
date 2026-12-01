@@ -9,10 +9,12 @@ enum ExpectParam {
     GeneralParam,
     ProcDir,
     TopN,
+    OutFile,
 }
 
 fn main() {
     let mut is_dry_run = false;
+    let mut out_filename: String = String::from("");
     let mut expect_param = ExpectParam::GeneralParam;
     let mut top_n = 5_u32;
     let mut proc_dir = String::from("/proc/");
@@ -33,6 +35,10 @@ fn main() {
                 }
                 expect_param = ExpectParam::GeneralParam;
             }
+            ExpectParam::OutFile => {
+                out_filename = argument;
+                expect_param = ExpectParam::GeneralParam;
+            }
             ExpectParam::GeneralParam => {
                 if argument == "--dry-run" {
                     is_dry_run = true;
@@ -40,6 +46,8 @@ fn main() {
                     expect_param = ExpectParam::ProcDir;
                 } else if argument == "--top-n" {
                     expect_param = ExpectParam::TopN
+                } else if argument == "--out" {
+                    expect_param = ExpectParam::OutFile
                 } else {
                     std::process::exit(2);
                 }
@@ -47,7 +55,7 @@ fn main() {
         }
     }
 
-    if !is_dry_run || expect_param != ExpectParam::GeneralParam {
+    if is_dry_run == !out_filename.is_empty() || expect_param != ExpectParam::GeneralParam {
         std::process::exit(2);
     }
     let mem_info_file = Path::new(&proc_dir).join(MEMINFO_FILE);
@@ -66,21 +74,46 @@ fn main() {
                 }
             }
             let sorted_list: Vec<ProcMem> = heap.into_sorted_vec();
-            let mut p = Publisher::<MemTable>::default();
 
-            if p.publish(
-                &mem_info,
-                &sorted_list,
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .expect("System time is before Unix epoch")
-                    .as_secs(),
-            )
-            .is_err()
-            {
-                std::process::exit(1);
-            };
-            println!("{}", p);
+            if is_dry_run {
+                let mut p = Publisher::<MemTable>::default();
+
+                if p.publish(
+                    &mem_info,
+                    &sorted_list,
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .expect("System time is before Unix epoch")
+                        .as_secs(),
+                )
+                .is_err()
+                {
+                    std::process::exit(1);
+                };
+                println!("{}", p);
+            } else {
+                let mut p = match Publisher::<JsonFileTable>::new(&out_filename) {
+                    Ok(publisher) => publisher,
+                    Err(e) => {
+                        eprintln!("Failed to open {}: {}", out_filename, e);
+                        std::process::exit(1);
+                    }
+                };
+
+                if p.publish(
+                    &mem_info,
+                    &sorted_list,
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .expect("System time is before Unix epoch")
+                        .as_secs(),
+                )
+                .is_err()
+                {
+                    std::process::exit(1);
+                };
+                //                println!("{}", p);
+            }
         } else {
             std::process::exit(1);
         }
