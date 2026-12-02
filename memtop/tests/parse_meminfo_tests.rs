@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use memtop::*;
+    use memtop::meminfo::*;
 
     #[test]
     fn zero_used() {

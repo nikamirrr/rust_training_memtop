@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use memtop::*;
+    use procs::*;
     use std::fs;
     use std::path::Path;
     use tempfile::{TempDir, tempdir};
