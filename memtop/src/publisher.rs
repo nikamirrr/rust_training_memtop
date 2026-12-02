@@ -64,25 +64,24 @@ impl<T: KvTable> Publisher<T> {
 impl fmt::Display for Publisher<MemTable> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "MEMTOP_SUMMARY|system")?;
-        for (k, v) in self
-            .summary
-            .get("system")
-            .expect("system key not found")
-            .iter()
-        {
-            if k != "updated_at" {
-                write!(f, " {}={}", k, v)?;
+        if let Some(system_val) = self.summary.get("system") {
+            for (k, v) in system_val.iter() {
+                if k != "updated_at" {
+                    write!(f, " {}={}", k, v)?;
+                }
             }
         }
-        let mut rnk_keys = self.ranks.keys().expect("keys not found");
-        rnk_keys.sort_by_key(|k| k.parse::<usize>().unwrap_or(usize::MAX));
-        for rnk in rnk_keys {
-            if let Ok(rnk_numeric) = rnk.parse::<u64>() {
-                writeln!(f)?;
-                write!(f, "MEMTOP_TABLE|{}", rnk_numeric)?;
-
-                for (k, v) in self.ranks.get(rnk.as_str()).expect("key not found") {
-                    write!(f, " {}={}", k, v)?;
+        if let Ok(mut rnk_keys) = self.ranks.keys() {
+            rnk_keys.sort_by_key(|k| k.parse::<usize>().unwrap_or(usize::MAX));
+            for rnk in rnk_keys {
+                if let Ok(rnk_numeric) = rnk.parse::<u64>() {
+                    writeln!(f)?;
+                    write!(f, "MEMTOP_TABLE|{}", rnk_numeric)?;
+                    if let Some(rnk_val) = self.ranks.get(rnk.as_str()) {
+                        for (k, v) in rnk_val {
+                            write!(f, " {}={}", k, v)?;
+                        }
+                    }
                 }
             }
         }

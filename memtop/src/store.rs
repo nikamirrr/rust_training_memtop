@@ -113,7 +113,9 @@ impl JsonDataFile {
 
 impl Drop for JsonDataFile {
     fn drop(&mut self) {
-        self.save().expect("Failed to save the json file");
+        if !self.save().is_ok() {
+            println!("Error when saving the json file");
+        }
     }
 }
 
@@ -174,16 +176,15 @@ impl KvTable for JsonFileTable {
     fn del(&mut self, key: &str) -> Result<(), String> {
         let mut file = self.store.borrow_mut();
 
-        if let Some(table_data) = file.data.get_mut(&self.name) {
-            let table_data_map = table_data.as_object_mut().expect("Invalid table format");
-
+        if let Some(table_data) = file.data.get_mut(&self.name)
+            && let Some(table_data_map) = table_data.as_object_mut()
+        {
             match table_data_map.remove(key) {
                 Some(_) => {
-                    if table_data_map.is_empty() {
-                        file.data
-                            .as_object_mut()
-                            .expect("Table is not an object")
-                            .remove(&self.name);
+                    if table_data_map.is_empty()
+                        && let Some(file_data_map) = file.data.as_object_mut()
+                    {
+                        file_data_map.remove(&self.name);
                     }
                     file.save().map_err(|e| e.to_string())?;
                     Ok(())

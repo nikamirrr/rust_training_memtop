@@ -8,5 +8,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    memtop(cli_params);
+    if memtop(cli_params).is_err() {
+        std::process::exit(1);
+    }
 }
