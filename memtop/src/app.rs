@@ -31,6 +31,9 @@ pub enum MemTopError {
 
     #[error("Bad system time: {0}")]
     SystemTimeError(#[from] std::time::SystemTimeError),
+
+    #[error("Output filename is missing")]
+    JSONNameMissingError,
 }
 
 pub fn memtop(cli_params: CLIParams) -> Result<(), MemTopError> {
@@ -69,11 +72,11 @@ pub fn memtop(cli_params: CLIParams) -> Result<(), MemTopError> {
                     return Err(MemTopError::MemPublishError());
                 };
                 println!("{}", p);
-            } else {
-                let mut p = match Publisher::<JsonFileTable>::new(&cli_params.out_filename) {
+            } else if let Some(out_filename) = cli_params.out_filename {
+                let mut p = match Publisher::<JsonFileTable>::new(&out_filename) {
                     Ok(publisher) => publisher,
                     Err(e) => {
-                        eprintln!("Failed to open {}: {}", cli_params.out_filename, e);
+                        eprintln!("Failed to open {}: {}", out_filename, e);
                         std::process::exit(1);
                     }
                 };
@@ -85,8 +88,10 @@ pub fn memtop(cli_params: CLIParams) -> Result<(), MemTopError> {
                 )
                 .is_err()
                 {
-                    return Err(MemTopError::JSONPublishError(cli_params.out_filename));
+                    return Err(MemTopError::JSONPublishError(out_filename));
                 };
+            } else {
+                return Err(MemTopError::JSONNameMissingError);
             }
         } else {
             return Err(MemTopError::ProcessScanError(cli_params.proc_dir));
