@@ -7,7 +7,10 @@ use std::collections::BinaryHeap;
 use std::io;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::{thread, time::Duration};
 use thiserror::Error;
+use tracing::warn;
+use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Error)]
 pub enum MemTopError {
@@ -36,7 +39,7 @@ pub enum MemTopError {
     JSONNameMissingError,
 }
 
-pub fn memtop(cli_params: CLIParams) -> Result<(), MemTopError> {
+pub fn memtop(cli_params: &CLIParams) -> Result<(), MemTopError> {
     let mem_info_file = Path::new(&cli_params.proc_dir).join(MEMINFO_FILE);
     let contents = match std::fs::read_to_string(&mem_info_file) {
         Ok(text) => text,
@@ -72,11 +75,11 @@ pub fn memtop(cli_params: CLIParams) -> Result<(), MemTopError> {
                     return Err(MemTopError::MemPublishError());
                 };
                 println!("{}", p);
-            } else if let Some(out_filename) = cli_params.out_filename {
-                let mut p = match Publisher::<JsonFileTable>::new(&out_filename) {
+            } else if !cli_params.out_filename.is_empty() {
+                let mut p = match Publisher::<JsonFileTable>::new(&cli_params.out_filename) {
                     Ok(publisher) => publisher,
                     Err(e) => {
-                        eprintln!("Failed to open {}: {}", out_filename, e);
+                        eprintln!("Failed to open {}: {}", cli_params.out_filename, e);
                         std::process::exit(1);
                     }
                 };
@@ -88,13 +91,15 @@ pub fn memtop(cli_params: CLIParams) -> Result<(), MemTopError> {
                 )
                 .is_err()
                 {
-                    return Err(MemTopError::JSONPublishError(out_filename));
+                    return Err(MemTopError::JSONPublishError(
+                        cli_params.out_filename.clone(),
+                    ));
                 };
             } else {
                 return Err(MemTopError::JSONNameMissingError);
             }
         } else {
-            return Err(MemTopError::ProcessScanError(cli_params.proc_dir));
+            return Err(MemTopError::ProcessScanError(cli_params.proc_dir.clone()));
         }
     } else {
         return Err(MemTopError::MemInfoParseError(
@@ -103,4 +108,23 @@ pub fn memtop(cli_params: CLIParams) -> Result<(), MemTopError> {
         ));
     }
     Ok(())
+}
+
+pub fn memtop_loop(cli_params: &CLIParams) -> Result<(), MemTopError> {
+    if cli_params.once {
+        memtop(cli_params)
+    } else {
+        let sleep_time = Duration::from_secs(cli_params.interval as u64);
+        tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .with_env_filter(EnvFilter::from_default_env()) // Optional: respects RUST_LOG
+            .init();
+
+        loop {
+            if let Err(result) = memtop(cli_params) {
+                warn!("{}", result);
+            }
+            thread::sleep(sleep_time);
+        }
+    }
 }
